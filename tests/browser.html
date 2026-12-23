@@ -1,0 +1,31 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>工具箱浏览器交互测试</title>
+<h1>浏览器交互测试</h1><pre id="report">RUNNING</pre><iframe id="app" title="待测工具箱" style="width:100%;height:900px;border:0"></iframe>
+<script>
+'use strict';
+const report=document.getElementById('report'),frame=document.getElementById('app');
+frame.addEventListener('load',()=>{
+  const log=[];let pass=0,fail=0;
+  const d=frame.contentDocument,win=frame.contentWindow;
+  const $=id=>d.getElementById(id),txt=id=>$(id).textContent;
+  const click=s=>d.querySelector(s).click();
+  const set=(name,value)=>{const e=$('input-'+name);e.value=value;e.dispatchEvent(new win.Event('input',{bubbles:true}));};
+  const calc=()=>click('button[type=submit]');
+  function check(name,fn){try{if(!fn())throw Error('断言未满足');log.push('PASS '+name);pass++;}catch(e){log.push('FAIL '+name+': '+e.message);fail++;}}
+  check('默认轴向算例显示结果、步骤与 Canvas',()=>txt('results').includes('100MPa')&&txt('results').includes('0.5mm')&&txt('steps').includes('100 MPa')&&!!$('diagram').getContext('2d'));
+  check('修改参数即隐藏旧结果',()=>{set('F','-20000');return txt('results').includes('重新计算')&&!txt('results').includes('100MPa');});
+  check('负轴力计算显示压缩与缩短',()=>{calc();return txt('results').includes('-100MPa')&&txt('results').includes('-0.5mm')&&txt('results').includes('压应力')&&txt('diagram-note').includes('压缩');});
+  check('非法面积显示具体错误并清除结果',()=>{set('A','0');calc();return txt('error').includes('大于 0')&&txt('results').includes('输入无效')&&txt('steps').includes('填写参数')&&!txt('steps').includes('100 MPa');});
+  check('载入算例恢复有效结果',()=>{click('#example');return !txt('error')&&txt('results').includes('100MPa');});
+  check('切换圆轴扭转',()=>{click('[data-module="torsion"]');return txt('module-title')==='圆轴扭转'&&txt('results').includes('39.7887MPa')&&d.querySelector('[data-module="torsion"]').getAttribute('aria-pressed')==='true';});
+  check('空心轴重算',()=>{set('d','20');calc();return txt('results').includes('42.4413MPa');});
+  check('内径等于外径被拒绝',()=>{set('d','40');calc();return txt('error').includes('小于外径');});
+  check('简支梁算例',()=>{click('[data-module="beam"]');return txt('results').includes('5000N·m')&&txt('results').includes('1.04167mm')&&txt('results').includes('31.25MPa');});
+  check('W 留空只隐藏应力结果',()=>{set('W','');calc();return txt('results').includes('未提供 W')&&txt('results').includes('1.04167mm')&&!txt('error');});
+  check('向上载荷提示支座可能抗拔不足',()=>{set('P','-10000');calc();return txt('results').includes('-5000N·m')&&txt('results').includes('向上')&&txt('warning').includes('抗拔');});
+  check('清空表单后无旧结果',()=>{click('#clear');return Array.from(d.querySelectorAll('#fields input')).every(e=>!e.value)&&txt('results').includes('请输入参数')&&!txt('error');});
+  check('清空后按载入算例即恢复',()=>{click('#example');return txt('results').includes('31.25MPa')&&!txt('error');});
+  check('切回轴向保留模块参数',()=>{click('[data-module="axial"]');return $('input-F').value==='20000'&&txt('results').includes('0.5mm');});
+  report.textContent=log.join('\n')+`\nSUMMARY ${pass} passed / ${fail} failed`;document.body.dataset.status=fail?'fail':'pass';
+});
+frame.src='../index.html';
+</script></html>

@@ -1,0 +1,34 @@
+'use strict';
+const {test} = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const path = require('node:path');
+const api = require('../src/core.js');
+const a = {F:20000,A:200,L:1000,E:200};
+const t = {T:500,D:40,d:0,L:1000,G:80};
+const b = {P:10000,L:2000,E:200,I:8000000,W:160000};
+function close(actual,expected,rel=1e-10) { assert.ok(Math.abs(actual-expected)<=Math.max(1e-12,Math.abs(expected)*rel),`${actual} != ${expected}`); }
+function reject(fn,object) { assert.throws(()=>fn(object),{name:'InputError'}); }
+test('轴向算例：100 MPa、0.0005、500 με、0.5 mm',()=>{const r=api.axial(a);close(r.stress,100);close(r.strain,0.0005);close(r.microstrain,500);close(r.delta,0.5);});
+test('轴向压缩：三个有符号结果与拉伸相反',()=>{const r=api.axial({...a,F:-20000});close(r.stress,-100);close(r.strain,-0.0005);close(r.delta,-0.5);});
+test('轴向零载荷全部为零',()=>assert.deepEqual(api.axial({...a,F:0}),{stress:0,strain:0,microstrain:0,delta:0}));
+test('轴向比例关系：长度加倍，变形加倍，应力不变',()=>{const r=api.axial({...a,L:2000});close(r.delta,1);close(r.stress,100);});
+test('轴向面积、长度、弹性模量须大于零',()=>{for(const k of ['A','L','E']){reject(api.axial,{...a,[k]:0});reject(api.axial,{...a,[k]:-1});}});
+test('实心圆轴算例：J=80000π，Wp=4000π，τ=125/π，φ=0.078125/π',()=>{const r=api.torsion(t);close(r.J,80000*Math.PI);close(r.Wp,4000*Math.PI);close(r.tauMax,125/Math.PI);close(r.theta,0.078125/Math.PI);close(r.degrees,0.078125/Math.PI*180/Math.PI);});
+test('空心圆轴算例：D=40,d=20，J=75000π，Wp=3750π',()=>{const r=api.torsion({...t,d:20});close(r.J,75000*Math.PI);close(r.Wp,3750*Math.PI);close(r.tauMax,400/3/Math.PI);close(r.theta,1/12/Math.PI);});
+test('负扭矩角度与有符号切应力反向，最大切应力为正',()=>{const p=api.torsion(t),n=api.torsion({...t,T:-t.T});close(n.theta,-p.theta);close(n.tau,-p.tau);close(n.tauMax,p.tauMax);});
+test('零扭矩保留几何性质，应力角度为零',()=>{const r=api.torsion({...t,T:0});close(r.tauMax,0);close(r.tau,0);close(r.theta,0);close(r.degrees,0);assert.ok(r.J>0&&r.Wp>0);});
+test('薄壁且内径略小于外径，仍给出正有限 J',()=>{const r=api.torsion({...t,D:40,d:39.999999});assert.ok(r.J>0&&Number.isFinite(r.J));close(r.J,Math.PI/32*(40-39.999999)*(40+39.999999)*(1600+39.999999**2));});
+test('扭转拒绝 d≥D、负内径与非正 D、L、G',()=>{for(const d of [40,41,-1])reject(api.torsion,{...t,d});for(const k of ['D','L','G']){reject(api.torsion,{...t,[k]:0});reject(api.torsion,{...t,[k]:-1});}});
+test('简支梁算例：两反力 5000 N、弯矩 5000 N·m、挠度 25/24 mm、应力 31.25 MPa',()=>{const r=api.beam(b);close(r.reactionA,5000);close(r.reactionB,5000);close(r.shearMax,5000);close(r.moment,5000000);close(r.momentNm,5000);close(r.deflection,25/24);close(r.bendingStress,31.25);});
+test('简支梁反力满足力与力矩平衡',()=>{const r=api.beam(b);close(r.reactionA+r.reactionB-b.P,0);close(r.reactionB*b.L-b.P*b.L/2,0);});
+test('跨长加倍：弯矩乘 2、挠度乘 8',()=>{const r=api.beam(b),s=api.beam({...b,L:4000});close(s.moment,2*r.moment);close(s.deflection,8*r.deflection);});
+test('向上载荷反力、弯矩、挠度变号；剪力、应力幅值不变',()=>{const r=api.beam(b),s=api.beam({...b,P:-b.P});close(s.reactionA,-r.reactionA);close(s.moment,-r.moment);close(s.deflection,-r.deflection);close(s.shearMax,r.shearMax);close(s.bendingStress,r.bendingStress);});
+test('简支梁零载荷全部为零',()=>{for(const val of Object.values(api.beam({...b,P:0})))assert.equal(val,0);});
+test('W 为可选项：缺失或空白不返回应力，其他计算正常',()=>{for(const W of [undefined,null,'','  ']){const r=api.beam({...b,W});assert.equal(r.bendingStress,null);close(r.deflection,25/24);}});
+test('简支梁拒绝非正 L、E、I 及非正选填 W',()=>{for(const k of ['L','E','I','W']){reject(api.beam,{...b,[k]:0});reject(api.beam,{...b,[k]:-1});}});
+test('输入格式：十进制科学计数法与前后空白可用',()=>{close(api.axial({...a,F:' 2e4 ',A:'200.0',E:'2e2'}).stress,100);});
+test('拒绝空值、NaN、Infinity、非数值、布尔值、十六进制与超小数字下溢',()=>{for(const F of ['', ' ',undefined,null,NaN,Infinity,'NaN','1e309','abc',false,'0x10','1e-999'])reject(api.axial,{...a,F});});
+test('拒绝极端输入导致的溢出或非零结果下溢',()=>{reject(api.axial,{...a,F:1e308,A:1e-200});reject(api.axial,{...a,F:1e-300,A:1e100});reject(api.torsion,{...t,D:1e155});reject(api.beam,{...b,L:1e150});});
+test('单文件发布版包含与源码完全相同的内核，并在浏览器式独立上下文运行',()=>{const html=fs.readFileSync(path.join(__dirname,'../index.html'),'utf8');const code=html.match(/<script id="mechanics-core">\r?\n([\s\S]*?)\r?\n<\/script>/)[1];assert.equal(code.trim(),fs.readFileSync(path.join(__dirname,'../src/core.js'),'utf8').trim());const sandbox={window:{}};vm.runInNewContext(code,sandbox);close(sandbox.window.Mechanics.axial(a).delta,.5);close(sandbox.window.Mechanics.torsion(t).tauMax,125/Math.PI);close(sandbox.window.Mechanics.beam(b).deflection,25/24);});
